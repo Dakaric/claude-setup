@@ -40,6 +40,16 @@ def merge_json(base: Json, extra: Json) -> Json:
     return result
 
 
+def override_json(base: dict, fixed: dict) -> dict:
+    result = copy.deepcopy(base)
+    for key, value in fixed.items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = override_json(result[key], value)
+        else:
+            result[key] = copy.deepcopy(value)
+    return result
+
+
 def read_json(path: Path, empty: Json) -> Json:
     if not path.exists():
         return copy.deepcopy(empty)

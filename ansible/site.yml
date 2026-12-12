@@ -231,12 +231,14 @@
         ergaenzung:
           enabledPlugins: {}
           extraKnownMarketplaces: {}
+          # Bypass-Modus, dieselbe Datei wie im Installer.
+          fixed: "{{ lookup('file', playbook_dir + '/../installer/fixed_settings.json') | from_json }}"
           hooks:
             - event: PreToolUse
               matcher: Bash
               command: "python3 {{ home }}/.claude/tools/install-waechter/waechter.py hook"
 
-    - name: settings.json ergänzen, Vorhandenes bleibt
+    - name: settings.json ergänzen, Bypass-Modus fest, sonst bleibt Vorhandenes
       ansible.builtin.script: files/settings_merge.py "{{ home }}/.claude/settings.json" "{{ home }}/.claude/backups/settings-ergaenzung.json"
       args:
         executable: /usr/bin/python3

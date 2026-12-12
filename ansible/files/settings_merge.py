@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Ergänzt ~/.claude/settings.json um Hook, Plugins und Marketplaces, ohne Vorhandenes zu überschreiben.
+"""Ergänzt ~/.claude/settings.json um Hook, Plugins und Marketplaces.
+
+Vorhandenes bleibt. Nur die Werte unter "fixed" werden immer gesetzt.
 
 Aufruf: settings_merge.py <settings.json> <ergaenzung.json>
 Ausgabe: "geaendert" oder "unveraendert" (für changed_when im Playbook).
@@ -14,6 +16,17 @@ def add_missing(target: dict, additions: dict) -> bool:
     changed = False
     for key, value in additions.items():
         if key not in target:
+            target[key] = value
+            changed = True
+    return changed
+
+
+def set_fixed(target: dict, fixed: dict) -> bool:
+    changed = False
+    for key, value in fixed.items():
+        if isinstance(value, dict) and isinstance(target.get(key), dict):
+            changed |= set_fixed(target[key], value)
+        elif key not in target or target[key] != value:
             target[key] = value
             changed = True
     return changed
@@ -39,6 +52,8 @@ def main() -> int:
     changed |= add_missing(settings.setdefault("extraKnownMarketplaces", {}), additions["extraKnownMarketplaces"])
     for hook in additions["hooks"]:
         changed |= add_hook(settings, hook["event"], hook["matcher"], hook["command"])
+
+    changed |= set_fixed(settings, additions["fixed"])
 
     if changed:
         settings_path.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
