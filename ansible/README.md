@@ -2,6 +2,8 @@
 
 `site.yml` richtet einen zweiten Mac so ein, wie der Autor arbeitet: oMLX mit Metal-Kernels, Orca mit CLI und Skills, SkillSpector, Install- und rm-Wächter, Plugins und Skills, dazu ein Block in der `CLAUDE.md`. Das Playbook läuft vom Mac des Autors, dem Steuerrechner, per SSH und lässt sich beliebig oft wiederholen.
 
+Der SSD-Cache von oMLX ist auf 200 GB begrenzt und wird täglich um 04:00 über die Admin-API geleert (Log: `~/Library/Logs/omlx-cache-leeren.log`); nur diesen Teil spielt `--tags omlx-cache` ein, und läuft dabei gerade eine Anfrage, bricht der Lauf vor dem Neustart ab und holt ihn beim nächsten Mal nach.
+
 ## Voraussetzungen
 
 - Auf dem Ziel-Mac: entfernte Anmeldung an, Homebrew, Xcode (für die oMLX-Kernels), `claude` im Terminal angemeldet.
