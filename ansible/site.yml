@@ -1,0 +1,250 @@
+# Stufe 1: lokale KI (oMLX), Orca, Sicherheit (SkillSpector, Install- und rm-Wächter), Plugins, Skills, CLAUDE.md-Block.
+# Läuft vom Steuerrechner aus: ansible-playbook -i ansible/inventory.ini ansible/site.yml
+# Skills und Plugins (Tag `gescannt`) laufen erst, wenn der Install-Wächter ihre Quellen auf dem Steuerrechner als SAFE eingestuft hat.
+- hosts: macs
+  gather_facts: true
+  vars:
+    # Vor dem Sammeln der Fakten noch leer, danach der Heimatordner auf dem Ziel-Mac.
+    home: "{{ ansible_facts['env']['HOME'] | default('') }}"
+    quelle: "{{ lookup('env', 'HOME') }}"
+    brew: /opt/homebrew/bin/brew
+    claude: /opt/homebrew/bin/claude
+    stempel: "{{ lookup('pipe', 'date +%Y-%m-%d-%H%M') }}"
+    sicherung: "{{ home }}/.claude/backups/claude-setup-{{ stempel }}"
+    omlx_modelle: [qwen3.6-35b-a3b, gemma-4-26b-a4b]
+    orca_version: "1.4.308"
+    # Aus dem GitHub-Release, bei jedem Versionswechsel mitziehen.
+    orca_sha256: 6f96f1131a1245507f77e0934921620ae23541b054d4bd8b3110b958b7be27d5
+    skillspector_quelle: "skillspector[mcp] @ git+https://github.com/NVIDIA/skillspector.git@v2.13.7"
+    marketplaces:
+      claude-plugins-official: anthropics/claude-plugins-official
+      ponytail: DietrichGebert/ponytail
+      impeccable: pbakaus/impeccable
+      plannotator: backnotprop/plannotator
+    plugins:
+      - ponytail@ponytail
+      - impeccable@impeccable
+      - plannotator@plannotator
+      - security-guidance@claude-plugins-official
+      - context7@claude-plugins-official
+      - playwright@claude-plugins-official
+    eigene_skills:
+      tdd: "{{ quelle }}/Sites/claude-skills/skills/engineering/tdd"
+      zoom-out: "{{ quelle }}/Sites/claude-skills/skills/engineering/zoom-out"
+      clean-code-readability: "{{ quelle }}/.claude/skills/clean-code-readability"
+    orca_skills: [orca-cli, orchestration, orca-computer-use]
+  environment:
+    PATH: "/opt/homebrew/bin:{{ home }}/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    HOMEBREW_NO_AUTO_UPDATE: "1"
+    HOMEBREW_NO_INSTALL_CLEANUP: "1"
+
+  tasks:
+    - name: Sicherung von CLAUDE.md und settings.json
+      ansible.builtin.shell: |
+        mkdir -p "{{ sicherung }}"
+        cp -p "{{ home }}/.claude/CLAUDE.md" "{{ home }}/.claude/settings.json" "{{ sicherung }}/" 2>/dev/null || true
+      changed_when: false
+
+    - name: Brew-Pakete uv und omlx
+      ansible.builtin.shell: |
+        {{ brew }} list uv >/dev/null 2>&1 || {{ brew }} install uv
+        {{ brew }} tap jundot/omlx https://github.com/jundot/omlx >/dev/null
+        # Die schnellen Kernels für Qwen und Gemma brauchen Xcodes Metal-Toolchain, die kommt als eigene Komponente.
+        xcrun -f metal >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+        {{ brew }} list omlx >/dev/null 2>&1 || {{ brew }} install jundot/omlx/omlx --with-custom-kernel
+      register: brew_lauf
+      changed_when: "'Installing' in brew_lauf.stdout or 'Pouring' in brew_lauf.stdout"
+
+    # ---------- oMLX ----------
+    - name: oMLX-Dienst starten, damit die Grundeinstellungen entstehen
+      ansible.builtin.shell: |
+        {{ brew }} services start omlx >/dev/null
+        for i in $(seq 1 30); do [ -f "{{ home }}/.omlx/settings.json" ] && exit 0; sleep 1; done
+        echo "settings.json fehlt nach 30 s" >&2; exit 1
+      changed_when: false
+
+    - name: oMLX auf lokalen Modellordner und eigenen API-Key einstellen
+      ansible.builtin.script: files/omlx_konfig.py
+      args:
+        executable: /usr/bin/python3
+      register: omlx_konfig
+      changed_when: "'geaendert' in omlx_konfig.stdout"
+      no_log: true
+
+    - name: Sampling-Einstellungen der beiden Modelle übernehmen
+      ansible.builtin.copy:
+        content: "{{ lookup('file', quelle + '/.omlx/model_settings.json') | from_json | combine({'models': (lookup('file', quelle + '/.omlx/model_settings.json') | from_json).models | dict2items | selectattr('key', 'in', omlx_modelle) | items2dict}) | to_nice_json }}"
+        dest: "{{ home }}/.omlx/model_settings.json"
+      register: modell_settings
+
+    - name: oMLX neu starten, wenn sich die Konfiguration geändert hat
+      ansible.builtin.command: "{{ brew }} services restart omlx"
+      when: omlx_konfig.changed or modell_settings.changed
+
+    # ---------- Orca ----------
+    - name: Orca {{ orca_version }} nach /Applications
+      ansible.builtin.shell: |
+        zip="$(mktemp -d)/orca.zip"
+        curl -fsSL -o "$zip" "https://github.com/stablyai/orca/releases/download/v{{ orca_version }}/Orca-{{ orca_version }}-arm64-mac.zip" &&
+          echo "{{ orca_sha256 }}  $zip" | shasum -a 256 -c - &&
+          ditto -x -k "$zip" /Applications
+      args:
+        creates: /Applications/Orca.app
+
+    - name: Orca-CLI in den PATH
+      ansible.builtin.file:
+        src: /Applications/Orca.app/Contents/Resources/bin/orca
+        dest: /opt/homebrew/bin/orca
+        state: link
+
+    - name: Orca-Skills nach ~/.agents/skills
+      tags: [gescannt]
+      ansible.builtin.copy:
+        src: "{{ lookup('pipe', 'realpath ' + quelle + '/.agents/skills/' + item) }}/"
+        dest: "{{ home }}/.agents/skills/{{ item }}/"
+      loop: "{{ orca_skills }}"
+
+    - name: Orca-Skills in ~/.claude/skills verlinken
+      tags: [gescannt]
+      ansible.builtin.file:
+        src: "{{ home }}/.agents/skills/{{ item }}"
+        dest: "{{ home }}/.claude/skills/{{ item }}"
+        state: link
+      loop: "{{ orca_skills }}"
+
+    # ---------- Sicherheit ----------
+    - name: SkillSpector (NVIDIA) installieren
+      tags: [gescannt]
+      ansible.builtin.command: uv tool install --python 3.13 "{{ skillspector_quelle }}"
+      args:
+        creates: "{{ home }}/.local/bin/skillspector"
+
+    - name: SkillSpector als MCP-Server eintragen
+      tags: [gescannt]
+      ansible.builtin.shell: |
+        {{ claude }} mcp get skillspector >/dev/null 2>&1 && exit 0
+        {{ claude }} mcp add --scope user skillspector -e SKILLSPECTOR_PROVIDER=claude_cli -- "{{ home }}/.local/bin/skillspector" mcp
+        echo hinzugefuegt
+      register: mcp_lauf
+      changed_when: "'hinzugefuegt' in mcp_lauf.stdout"
+
+    - name: rm-Wächter kopieren
+      ansible.builtin.copy:
+        src: "{{ quelle }}/.claude/tools/rm-waechter/"
+        dest: "{{ home }}/.claude/tools/rm-waechter/"
+        mode: preserve
+      register: rm_kopie
+
+    - name: rm-Wächter einrichten (ohne Systemteil, also ohne sudo)
+      ansible.builtin.command: "{{ home }}/.claude/tools/rm-waechter/install.sh"
+      when: rm_kopie.changed
+
+    - name: Ordner für den Install-Wächter
+      ansible.builtin.file:
+        path: "{{ home }}/.claude/tools/install-waechter"
+        state: directory
+
+    - name: Install-Wächter kopieren
+      ansible.builtin.copy:
+        src: "{{ quelle }}/.claude/tools/install-waechter/waechter.py"
+        dest: "{{ home }}/.claude/tools/install-waechter/waechter.py"
+        mode: "0755"
+
+    - name: Install-Wächter auf den Besitzer umschreiben
+      ansible.builtin.replace:
+        path: "{{ home }}/.claude/tools/install-waechter/waechter.py"
+        regexp: "{{ autor }}"
+        replace: "{{ besitzer }}"
+
+    # ---------- Skills ----------
+    - name: Cloudflare security-audit klonen
+      tags: [gescannt]
+      ansible.builtin.git:
+        repo: https://github.com/cloudflare/security-audit-skill
+        dest: "{{ home }}/Sites/security-audit-skill"
+        # Geprüfter Stand, derselbe wie REVISION in installer/components/security_audit.py.
+        version: c1c8a8c1471069fb0e188eeaff69b8e8db6564a8
+
+    - name: Ältere Kopie von security-audit beiseitelegen, der Klon ersetzt sie
+      tags: [gescannt]
+      ansible.builtin.shell: |
+        ziel="{{ home }}/.claude/skills/security-audit"
+        [ -d "$ziel" ] && [ ! -L "$ziel" ] || exit 0
+        mkdir -p "{{ sicherung }}/skills"
+        mv "$ziel" "{{ sicherung }}/skills/security-audit"
+        echo verschoben
+      register: audit_alt
+      changed_when: "'verschoben' in audit_alt.stdout"
+
+    - name: security-audit verlinken
+      tags: [gescannt]
+      ansible.builtin.file:
+        src: "{{ home }}/Sites/security-audit-skill/skills/security-audit"
+        dest: "{{ home }}/.claude/skills/security-audit"
+        state: link
+
+    - name: Eigene Skills (tdd, zoom-out, clean-code-readability)
+      tags: [gescannt]
+      ansible.builtin.copy:
+        src: "{{ lookup('pipe', 'realpath ' + item.value) }}/"
+        dest: "{{ home }}/.claude/skills/{{ item.key }}/"
+      loop: "{{ eigene_skills | dict2items }}"
+
+    - name: Alten impeccable-Skill beiseitelegen, das Plugin ersetzt ihn
+      tags: [gescannt]
+      ansible.builtin.shell: |
+        [ -d "{{ home }}/.claude/skills/impeccable" ] || exit 0
+        mkdir -p "{{ sicherung }}/skills"
+        mv "{{ home }}/.claude/skills/impeccable" "{{ sicherung }}/skills/impeccable"
+        echo verschoben
+      register: impeccable_alt
+      changed_when: "'verschoben' in impeccable_alt.stdout"
+
+    # ---------- Plugins ----------
+    - name: Marketplaces eintragen
+      tags: [gescannt]
+      ansible.builtin.shell: |
+        {{ claude }} plugin marketplace list 2>/dev/null | grep -q "{{ item.key }}" && exit 0
+        {{ claude }} plugin marketplace add "{{ item.value }}"
+        echo hinzugefuegt
+      loop: "{{ marketplaces | dict2items }}"
+      register: mp_lauf
+      changed_when: "'hinzugefuegt' in mp_lauf.stdout"
+
+    - name: Plugins installieren
+      tags: [gescannt]
+      ansible.builtin.shell: |
+        grep -q '"{{ item }}"' "{{ home }}/.claude/plugins/installed_plugins.json" && exit 0
+        {{ claude }} plugin install "{{ item }}"
+        echo installiert
+      loop: "{{ plugins }}"
+      register: plugin_lauf
+      changed_when: "'installiert' in plugin_lauf.stdout"
+
+    # ---------- Einstellungen ----------
+    - name: Ergänzung für settings.json bereitlegen
+      ansible.builtin.copy:
+        dest: "{{ home }}/.claude/backups/settings-ergaenzung.json"
+        content: "{{ ergaenzung | to_nice_json }}"
+      vars:
+        # Plugins und Marketplaces trägt `claude plugin` selbst ein, hier fehlt nur der Hook.
+        ergaenzung:
+          enabledPlugins: {}
+          extraKnownMarketplaces: {}
+          hooks:
+            - event: PreToolUse
+              matcher: Bash
+              command: "python3 {{ home }}/.claude/tools/install-waechter/waechter.py hook"
+
+    - name: settings.json ergänzen, Vorhandenes bleibt
+      ansible.builtin.script: files/settings_merge.py "{{ home }}/.claude/settings.json" "{{ home }}/.claude/backups/settings-ergaenzung.json"
+      args:
+        executable: /usr/bin/python3
+      register: settings_lauf
+      changed_when: "'geaendert' in settings_lauf.stdout"
+
+    - name: Block in CLAUDE.md, vorhandener Text bleibt unberührt
+      ansible.builtin.blockinfile:
+        path: "{{ home }}/.claude/CLAUDE.md"
+        marker: "<!-- {mark} claude-setup Stufe 1 (Ansible) -->"
+        block: "{{ lookup('template', 'files/claude-md-block.md') }}"
