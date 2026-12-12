@@ -12,6 +12,10 @@
     stempel: "{{ lookup('pipe', 'date +%Y-%m-%d-%H%M') }}"
     sicherung: "{{ home }}/.claude/backups/claude-setup-{{ stempel }}"
     omlx_modelle: [qwen3.6-35b-a3b, gemma-4-26b-a4b]
+    cache_werkzeug: "{{ home }}/.claude/tools/omlx-cache-leeren/omlx_admin.py"
+    cache_agent: local.omlx-cache-leeren
+    cache_plist: "{{ home }}/Library/LaunchAgents/{{ cache_agent }}.plist"
+    omlx_neustart_offen: "{{ home }}/.omlx/neustart-offen"
     orca_version: "1.4.308"
     # Aus dem GitHub-Release, bei jedem Versionswechsel mitziehen.
     orca_sha256: 6f96f1131a1245507f77e0934921620ae23541b054d4bd8b3110b958b7be27d5
@@ -63,7 +67,22 @@
         echo "settings.json fehlt nach 30 s" >&2; exit 1
       changed_when: false
 
-    - name: oMLX auf lokalen Modellordner und eigenen API-Key einstellen
+    # Mit `--tags omlx-cache` laufen nur Cache-Grenze, Neustart und das tägliche Leeren.
+    - name: Ordner für das Cache-Werkzeug
+      tags: [omlx-cache]
+      ansible.builtin.file:
+        path: "{{ cache_werkzeug | dirname }}"
+        state: directory
+
+    - name: Cache-Werkzeug kopieren
+      tags: [omlx-cache]
+      ansible.builtin.copy:
+        src: files/omlx_admin.py
+        dest: "{{ cache_werkzeug }}"
+        mode: "0755"
+
+    - name: oMLX auf Modellordner, eigenen API-Key und Cache-Grenze einstellen
+      tags: [omlx-cache]
       ansible.builtin.script: files/omlx_konfig.py
       args:
         executable: /usr/bin/python3
@@ -77,9 +96,50 @@
         dest: "{{ home }}/.omlx/model_settings.json"
       register: modell_settings
 
-    - name: oMLX neu starten, wenn sich die Konfiguration geändert hat
-      ansible.builtin.command: "{{ brew }} services restart omlx"
-      when: omlx_konfig.changed or modell_settings.changed
+    # Die Markierung überlebt einen abgebrochenen Lauf, der nächste holt den Neustart nach.
+    - name: Neustart von oMLX vormerken, wenn sich die Konfiguration geändert hat
+      tags: [omlx-cache]
+      ansible.builtin.file:
+        path: "{{ omlx_neustart_offen }}"
+        state: touch
+      when: omlx_konfig.changed or (modell_settings | default({})).changed | default(false)
+
+    - name: oMLX neu starten, aber nur ohne laufende Anfrage
+      tags: [omlx-cache]
+      ansible.builtin.command: /usr/bin/python3 "{{ cache_werkzeug }}" restart
+      args:
+        removes: "{{ omlx_neustart_offen }}"
+
+    - name: Vormerkung für den Neustart entfernen
+      tags: [omlx-cache]
+      ansible.builtin.file:
+        path: "{{ omlx_neustart_offen }}"
+        state: absent
+
+    - name: LaunchAgent, der den SSD-Cache täglich um 04:00 und bei der Anmeldung leert
+      tags: [omlx-cache]
+      ansible.builtin.template:
+        src: files/omlx-cache-leeren.plist.j2
+        dest: "{{ cache_plist }}"
+        mode: "0644"
+      register: cache_plist_lauf
+
+    - name: LaunchAgent laden, neu nur bei Änderung
+      tags: [omlx-cache]
+      ansible.builtin.shell: |
+        dienst="gui/{{ ansible_facts['user_uid'] }}/{{ cache_agent }}"
+        if launchctl print "$dienst" >/dev/null 2>&1; then
+          [ "{{ cache_plist_lauf.changed }}" = True ] || exit 0
+          launchctl bootout "$dienst"
+        fi
+        # bootout wirkt verzögert, direkt danach kann bootstrap noch scheitern.
+        for versuch in 1 2 3 4 5; do
+          launchctl bootstrap "gui/{{ ansible_facts['user_uid'] }}" "{{ cache_plist }}" && { echo geladen; exit 0; }
+          sleep 2
+        done
+        exit 1
+      register: cache_agent_lauf
+      changed_when: "'geladen' in cache_agent_lauf.stdout"
 
     # ---------- Orca ----------
     - name: Orca {{ orca_version }} nach /Applications
