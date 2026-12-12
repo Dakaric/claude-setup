@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Spricht mit der Admin-API des lokalen oMLX.
 
-clear   leert den SSD-Cache. Nur oMLX selbst darf das, ein Löschen der Dateien von außen verwaist seinen Index.
+clear   wartet, bis oMLX antwortet, und leert den SSD-Cache, wenn keine Anfrage läuft. Nur oMLX selbst darf das,
+        ein Löschen der Dateien von außen verwaist seinen Index.
 restart startet oMLX neu, aber nur, wenn keine Anfrage läuft.
 
 Der API-Key kommt zur Laufzeit aus ~/.omlx/settings.json und erscheint nie in der Ausgabe.
@@ -21,7 +22,10 @@ SETTINGS = Path.home() / ".omlx" / "settings.json"
 BREW = "/opt/homebrew/bin/brew"
 CLEAR_TIMEOUT_SECONDS = 600
 QUERY_TIMEOUT_SECONDS = 30
-HEALTH_ATTEMPTS = 60
+HEALTH_TIMEOUT_SECONDS = 5
+# Zusammen mindestens 5 Minuten: nach der Anmeldung lädt oMLX noch.
+HEALTH_ATTEMPTS = 150
+HEALTH_PAUSE_SECONDS = 2
 # Ohne Proxy: der Key darf den Mac nicht verlassen.
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -48,20 +52,23 @@ def call_admin(method: str, route: str, timeout: int) -> dict:
         return json.loads(response.read())
 
 
-def is_refused(error: urllib.error.URLError) -> bool:
-    return isinstance(error.reason, ConnectionRefusedError)
+def request_counts() -> list:
+    """Laufende und wartende Anfragen."""
+    models = call_admin("GET", "activity", QUERY_TIMEOUT_SECONDS).get("active_models", {})
+    counts = [models.get("total_active_requests"), models.get("total_waiting_requests")]
+    if not all(isinstance(count, int) for count in counts):
+        raise RuntimeError(f"Aktivität von oMLX nicht lesbar: {counts}")
+    return counts
 
 
-def ensure_idle() -> None:
+def ensure_idle_or_stopped() -> None:
     try:
-        activity = call_admin("GET", "activity", QUERY_TIMEOUT_SECONDS)
+        counts = request_counts()
     except urllib.error.URLError as error:
-        if is_refused(error):
+        if isinstance(error.reason, ConnectionRefusedError):
             return
         raise
-    models = activity.get("active_models", {})
-    counts = [models.get("total_active_requests"), models.get("total_waiting_requests")]
-    if counts != [0, 0]:
+    if any(counts):
         raise RuntimeError(f"Es laufen oder warten Anfragen (aktiv, wartend): {counts}")
 
 
@@ -69,20 +76,24 @@ def wait_until_healthy() -> None:
     url = f"{base_url(read_settings())}/health"
     for _ in range(HEALTH_ATTEMPTS):
         try:
-            with OPENER.open(url, timeout=QUERY_TIMEOUT_SECONDS):
+            with OPENER.open(url, timeout=HEALTH_TIMEOUT_SECONDS):
                 return
         except OSError:
-            time.sleep(1)
+            time.sleep(HEALTH_PAUSE_SECONDS)
     raise RuntimeError(f"oMLX antwortet nach {HEALTH_ATTEMPTS} Versuchen nicht auf {url}")
 
 
 def clear() -> str:
+    wait_until_healthy()
+    counts = request_counts()
+    if any(counts):
+        return f"Cache nicht geleert, oMLX ist beschäftigt (aktiv, wartend): {counts}"
     result = call_admin("POST", "ssd-cache/clear", CLEAR_TIMEOUT_SECONDS)
     return f"Cache geleert: {json.dumps(result, ensure_ascii=False)}"
 
 
 def restart() -> str:
-    ensure_idle()
+    ensure_idle_or_stopped()
     subprocess.run([BREW, "services", "restart", "omlx"], check=True)
     wait_until_healthy()
     return "oMLX neu gestartet"

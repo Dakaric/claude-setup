@@ -22,9 +22,14 @@ class FakeOmlx:
         self.requests = []
         self.activity = {"total_active_requests": 0, "total_waiting_requests": 0}
         self.refuses = False
+        self.health_failures = 0
+        self.health_checks = 0
 
     def open(self, request, timeout):
         if isinstance(request, str):
+            self.health_checks += 1
+            if self.health_checks <= self.health_failures:
+                raise urllib.error.URLError(ConnectionRefusedError())
             return io.BytesIO(b"{}")
         self.requests.append((request.get_method(), request.full_url, request.get_header("Authorization")))
         if self.refuses:
@@ -53,6 +58,8 @@ def omlx_admin(tmp_path, monkeypatch, server):
     module.SETTINGS.write_text(json.dumps(settings), encoding="utf-8")
     module.restarts = []
     monkeypatch.setattr(module, "OPENER", server)
+    module.pauses = []
+    monkeypatch.setattr(module.time, "sleep", module.pauses.append)
     monkeypatch.setattr(module.subprocess, "run", lambda command, **_: module.restarts.append(command))
     return module
 
@@ -60,10 +67,41 @@ def omlx_admin(tmp_path, monkeypatch, server):
 def test_clear_posts_to_the_admin_route_with_the_key(omlx_admin, server, capsys):
     assert omlx_admin.main(["clear"]) == 0
 
-    assert server.requests == [("POST", f"{ADMIN}/ssd-cache/clear", f"Bearer {API_KEY}")]
+    assert server.requests == [
+        ("GET", f"{ADMIN}/activity", f"Bearer {API_KEY}"),
+        ("POST", f"{ADMIN}/ssd-cache/clear", f"Bearer {API_KEY}"),
+    ]
     output = capsys.readouterr().out
     assert '"status": "ok", "total_deleted": 3' in output
     assert API_KEY not in output
+
+
+def test_clear_waits_until_omlx_answers(omlx_admin, server):
+    server.health_failures = 3
+
+    assert omlx_admin.main(["clear"]) == 0
+
+    assert server.health_checks == 4
+    assert server.requests[-1][0] == "POST"
+
+
+def test_clear_gives_up_after_five_minutes(omlx_admin, server, capsys):
+    server.health_failures = 10_000
+
+    assert omlx_admin.main(["clear"]) == 1
+
+    assert sum(omlx_admin.pauses) >= 300
+    assert server.requests == []
+    assert "Cache nicht geleert: oMLX antwortet nach" in capsys.readouterr().out
+
+
+def test_clear_skips_while_a_request_runs(omlx_admin, server, capsys):
+    server.activity = {"total_active_requests": 1, "total_waiting_requests": 0}
+
+    assert omlx_admin.main(["clear"]) == 0
+
+    assert [method for method, _, _ in server.requests] == ["GET"]
+    assert "Cache nicht geleert, oMLX ist beschäftigt" in capsys.readouterr().out
 
 
 def test_clear_without_key_fails_without_a_request(omlx_admin, server):
@@ -111,5 +149,6 @@ def test_plist_runs_the_clear_call_daily_at_four_without_any_key():
         "clear",
     ]
     assert agent["StartCalendarInterval"] == {"Hour": 4, "Minute": 0}
+    assert agent["RunAtLoad"] is True
     assert "EnvironmentVariables" not in agent
     assert "key" not in agent["Label"] and "Bearer" not in text and "api_key" not in text

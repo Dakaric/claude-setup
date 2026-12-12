@@ -116,7 +116,7 @@
         path: "{{ omlx_neustart_offen }}"
         state: absent
 
-    - name: LaunchAgent, der den SSD-Cache täglich um 04:00 leert
+    - name: LaunchAgent, der den SSD-Cache täglich um 04:00 und bei der Anmeldung leert
       tags: [omlx-cache]
       ansible.builtin.template:
         src: files/omlx-cache-leeren.plist.j2
