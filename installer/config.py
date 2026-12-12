@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 from .fsutil import backup, merge_json, override_json, read_json, write_json
@@ -15,7 +16,7 @@ def settings_path(ctx: Context) -> Path:
 
 
 def fixed_settings() -> dict:
-    return read_json(ROOT / "installer" / "fixed_settings.json", {})
+    return json.loads((ROOT / "installer" / "fixed_settings.json").read_text(encoding="utf-8"))
 
 
 def merged_json(current: dict, extra: dict, fixed: dict | None) -> dict:
