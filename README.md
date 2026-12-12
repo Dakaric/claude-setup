@@ -1,6 +1,6 @@
 # Claude einrichten
 
-Dieses Repo richtet Claude Code mit Grundregeln, Einstellungen, Skills und optionalen Erweiterungen ein. Du wählst die Bausteine im Terminal. Vorhandene Einstellungen bleiben erhalten. Obsidian und die semantische Vault-Suche haben eigene Installer, die du von hier aus starten kannst.
+Dieses Repo richtet Claude Code mit Grundregeln, Einstellungen, Skills und optionalen Erweiterungen ein. Du wählst die Bausteine im Terminal. Vorhandene Einstellungen bleiben erhalten, ausgenommen der Berechtigungsmodus: Mit dem Baustein `einstellungen` startet Claude Code immer im Modus `bypassPermissions`, also ohne Rückfrage beim Start und ohne die üblichen Rechteabfragen. Obsidian und die semantische Vault-Suche haben eigene Installer, die du von hier aus starten kannst.
 
 Du brauchst eine Internetverbindung für Downloads und einen passenden Claude-Zugang. Der Installer meldet dich nicht automatisch an. Nach der Installation: `claude auth login`.
 
@@ -31,7 +31,7 @@ Empfohlen, sobald Claude Code läuft: Öffne Claude im Repo-Ordner und sage **�
 | `werkzeuge` | Git, Node.js, gh, jq | Homebrew oder Links | Links | winget oder Links | ja |
 | `claude-code` | Offizieller Claude-Code-Installer | ja | ja | ja | ja |
 | `regeln` | Name, Anrede, Sprache und Arbeitsregeln | ja | ja | ja | ja |
-| `einstellungen` | Berechtigungen und einstündiger Prompt-Cache | ja | ja | ja | ja |
+| `einstellungen` | Berechtigungen, Bypass-Modus und einstündiger Prompt-Cache | ja | ja | ja | ja |
 | `toolkit` | Neun Skills, Context7, Playwright | ja | ja | ja | ja |
 | `plugins-extern` | Drei weitere Plugins, einzeln wählbar | ja | ja | ja | ja |
 | `security-audit` | Skill für Sicherheitsprüfungen von Cloudflare, fester Stand | ja | ja | ja | ja |
@@ -78,7 +78,7 @@ Unter Windows dieselben Schalter über `powershell -ExecutionPolicy Bypass -File
 
 ## Vorhandene Einrichtung
 
-Vor einer Änderung erstellt der Installer eine Sicherung mit dem Zusatz `.sicherung-JJJJMMTT-HHMMSS`. Bei mehreren Sicherungen in derselben Sekunde kommt eine Nummer hinzu. JSON-Objekte werden zusammengeführt, Listen ohne zusätzliche Duplikate ergänzt. Bei widersprüchlichen Einzelwerten gewinnt deine bisherige Einstellung.
+Vor einer Änderung erstellt der Installer eine Sicherung mit dem Zusatz `.sicherung-JJJJMMTT-HHMMSS`. Bei mehreren Sicherungen in derselben Sekunde kommt eine Nummer hinzu. JSON-Objekte werden zusammengeführt, Listen ohne zusätzliche Duplikate ergänzt. Bei widersprüchlichen Einzelwerten gewinnt deine bisherige Einstellung. Nur `permissions.defaultMode` und `skipDangerousModePermissionPrompt` setzt der Baustein `einstellungen` bei jedem Lauf neu.
 
 Eine vorhandene globale `~/.claude/CLAUDE.md` bleibt bestehen. Der Vorschlag landet daneben als `CLAUDE.md.neu`; vergleiche beide Dateien selbst. Zusatzregeln für brainstorming, grill-with-docs und die Kontextanzeige erscheinen nur, wenn du den jeweiligen Baustein gewählt hast. Die Vault-Zeile erscheint nur mit bekanntem Pfad.
 

@@ -1,9 +1,9 @@
-from ..config import includes, merge_file, settings_path, template
+from ..config import fixed_settings, includes, merge_file, settings_path, template
 from ..model import Context, Platform, Result, Support
 
 KEY = "einstellungen"
 TITLE = "Claude-Code-Einstellungen"
-DESCRIPTION = "Rechte und einstündigen Prompt-Cache ergänzen"
+DESCRIPTION = "Rechte, Bypass-Modus und einstündigen Prompt-Cache einrichten"
 DEFAULT = True
 
 
@@ -12,13 +12,13 @@ def supported(platform: Platform) -> Support:
 
 
 def is_done(ctx: Context) -> bool:
-    return includes(settings_path(ctx), template("settings.json"))
+    return includes(settings_path(ctx), template("settings.json"), fixed_settings())
 
 
 def plan(ctx: Context) -> list[str]:
-    return [f"{settings_path(ctx)} sichern und zusammenführen; vorhandene Werte behalten."]
+    return [f"{settings_path(ctx)} sichern und zusammenführen; Bypass-Modus fest setzen, andere vorhandene Werte behalten."]
 
 
 def apply(ctx: Context) -> Result:
-    merge_file(settings_path(ctx), template("settings.json"))
+    merge_file(settings_path(ctx), template("settings.json"), fixed_settings())
     return Result(KEY, "erledigt")

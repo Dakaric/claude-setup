@@ -54,6 +54,38 @@ def test_settings_merge_keeps_user_permissions(ctx):
     assert list(path.parent.glob("settings.json.sicherung-*"))
 
 
+def test_settings_force_bypass_mode_and_keep_other_values(ctx):
+    from installer.components import settings
+    from installer.fsutil import read_json, write_json
+    path = ctx.home / ".claude/settings.json"
+    write_json(path, {
+        "permissions": {"defaultMode": "auto", "allow": ["Custom"], "additionalDirectories": ["/own"]},
+        "skipDangerousModePermissionPrompt": False,
+        "model": "own-model",
+        "env": {"ENABLE_PROMPT_CACHING_1H": "0"},
+    })
+    settings.apply(ctx)
+    data = read_json(path, {})
+    assert data["permissions"]["defaultMode"] == "bypassPermissions"
+    assert data["skipDangerousModePermissionPrompt"] is True
+    assert data["permissions"]["allow"][0] == "Custom"
+    assert data["permissions"]["additionalDirectories"] == ["/own"]
+    assert data["model"] == "own-model"
+    assert data["env"] == {"ENABLE_PROMPT_CACHING_1H": "0"}
+
+
+def test_settings_not_done_while_another_mode_is_set(ctx):
+    from installer.components import settings
+    from installer.fsutil import read_json, write_json
+    path = ctx.home / ".claude/settings.json"
+    settings.apply(ctx)
+    assert settings.is_done(ctx)
+    data = read_json(path, {})
+    data["permissions"]["defaultMode"] = "auto"
+    write_json(path, data)
+    assert not settings.is_done(ctx)
+
+
 @pytest.mark.parametrize("platform,relative", [
     ("macos", "Library/Application Support/Claude/claude_desktop_config.json"),
     ("windows", "Roaming/Claude/claude_desktop_config.json"),
