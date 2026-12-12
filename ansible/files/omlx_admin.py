@@ -3,7 +3,7 @@
 
 clear   wartet, bis oMLX antwortet, und leert den SSD-Cache, wenn keine Anfrage läuft. Nur oMLX selbst darf das,
         ein Löschen der Dateien von außen verwaist seinen Index.
-restart startet oMLX neu, aber nur, wenn keine Anfrage läuft.
+restart startet oMLX neu, wenn die Abfrage davor keine Anfrage zeigt.
 
 Der API-Key kommt zur Laufzeit aus ~/.omlx/settings.json und erscheint nie in der Ausgabe.
 Läuft mit dem Python von macOS (3.9).
@@ -19,6 +19,8 @@ from datetime import datetime
 from pathlib import Path
 
 SETTINGS = Path.home() / ".omlx" / "settings.json"
+# Legt omlx_konfig.py an, wenn es den Key erzeugt.
+NEW_KEY_MARKER = SETTINGS.parent / "schluessel-neu"
 BREW = "/opt/homebrew/bin/brew"
 CLEAR_TIMEOUT_SECONDS = 600
 QUERY_TIMEOUT_SECONDS = 30
@@ -64,6 +66,11 @@ def request_counts() -> list:
 def ensure_idle_or_stopped() -> None:
     try:
         counts = request_counts()
+    except urllib.error.HTTPError as error:
+        # Einen eben erzeugten Key kennt der Server nicht, ihn nutzt also auch noch niemand.
+        if error.code == 401 and NEW_KEY_MARKER.exists():
+            return
+        raise
     except urllib.error.URLError as error:
         if isinstance(error.reason, ConnectionRefusedError):
             return
@@ -96,6 +103,7 @@ def restart() -> str:
     ensure_idle_or_stopped()
     subprocess.run([BREW, "services", "restart", "omlx"], check=True)
     wait_until_healthy()
+    NEW_KEY_MARKER.unlink(missing_ok=True)
     return "oMLX neu gestartet"
 
 

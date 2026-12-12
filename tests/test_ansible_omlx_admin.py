@@ -1,3 +1,4 @@
+import ast
 import importlib.util
 import io
 import json
@@ -22,6 +23,7 @@ class FakeOmlx:
         self.requests = []
         self.activity = {"total_active_requests": 0, "total_waiting_requests": 0}
         self.refuses = False
+        self.rejects_key = False
         self.health_failures = 0
         self.health_checks = 0
 
@@ -34,6 +36,8 @@ class FakeOmlx:
         self.requests.append((request.get_method(), request.full_url, request.get_header("Authorization")))
         if self.refuses:
             raise urllib.error.URLError(ConnectionRefusedError())
+        if self.rejects_key:
+            raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", {}, None)
         if request.get_method() == "POST":
             return io.BytesIO(json.dumps({"status": "ok", "total_deleted": 3}).encode())
         return io.BytesIO(json.dumps({"active_models": self.activity}).encode())
@@ -136,6 +140,28 @@ def test_stopped_omlx_may_be_started(omlx_admin, server):
 
     assert omlx_admin.main(["restart"]) == 0
     assert len(omlx_admin.restarts) == 1
+
+
+def test_freshly_created_key_does_not_block_the_first_restart(omlx_admin, server):
+    server.rejects_key = True
+    omlx_admin.NEW_KEY_MARKER.touch()
+
+    assert omlx_admin.main(["restart"]) == 0
+
+    assert len(omlx_admin.restarts) == 1
+    assert not omlx_admin.NEW_KEY_MARKER.exists()
+
+
+def test_rejected_known_key_blocks_the_restart(omlx_admin, server):
+    server.rejects_key = True
+
+    assert omlx_admin.main(["restart"]) == 1
+    assert omlx_admin.restarts == []
+
+
+@pytest.mark.parametrize("name", ["omlx_admin.py", "omlx_konfig.py"])
+def test_target_scripts_parse_with_the_python_of_macos(name):
+    ast.parse((ANSIBLE / "files" / name).read_text(encoding="utf-8"), feature_version=(3, 9))
 
 
 def test_plist_runs_the_clear_call_daily_at_four_without_any_key():

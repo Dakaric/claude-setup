@@ -16,6 +16,8 @@ from pathlib import Path
 HOME = Path.home()
 SETTINGS = HOME / ".omlx" / "settings.json"
 ZSHENV = HOME / ".zshenv"
+# Das laufende oMLX kennt einen neuen Key noch nicht. omlx_admin.py startet es dann trotz 401 neu.
+NEW_KEY_MARKER = HOME / ".omlx" / "schluessel-neu"
 MODEL_DIR = str(HOME / ".omlx" / "models")
 ZSHENV_MARKER = "# oMLX-Schlüssel, eingetragen von claude-setup"
 ZSHENV_EXPORT = "export OMLX_API_KEY="
@@ -30,10 +32,17 @@ def restrict_to_owner(path: Path) -> bool:
     return True
 
 
+def exports_key(line: str, api_key: str) -> bool:
+    try:
+        return shlex.split(line) == ["export", f"OMLX_API_KEY={api_key}"]
+    except ValueError:
+        return False
+
+
 def ensure_zshenv_key(api_key: str) -> bool:
     lines = ZSHENV.read_text(encoding="utf-8").splitlines() if ZSHENV.exists() else []
     exported = [line for line in lines if line.startswith(ZSHENV_EXPORT)]
-    if exported and shlex.split(exported[-1]) == ["export", f"OMLX_API_KEY={api_key}"]:
+    if exported and exports_key(exported[-1], api_key):
         return False
     wanted = ZSHENV_EXPORT + shlex.quote(api_key)
     kept = [line for line in lines if not line.startswith(ZSHENV_EXPORT) and line != ZSHENV_MARKER]
@@ -63,6 +72,7 @@ def main() -> int:
     auth = settings.setdefault("auth", {})
     if not auth.get("api_key"):
         auth["api_key"] = "omlx-" + secrets.token_urlsafe(24)
+        NEW_KEY_MARKER.touch()
         changed = True
 
     cache = settings.setdefault("cache", {})

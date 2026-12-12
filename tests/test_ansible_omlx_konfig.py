@@ -90,3 +90,24 @@ def test_equally_valued_key_line_in_other_quoting_stays(omlx_konfig, capsys):
 
     assert omlx_konfig.ZSHENV.read_text(encoding="utf-8") == line
     assert capsys.readouterr().out.strip() == "unveraendert"
+
+
+def test_new_key_is_marked_for_the_first_restart_only(omlx_konfig):
+    omlx_konfig.main()
+    assert omlx_konfig.NEW_KEY_MARKER.name == "schluessel-neu"
+    assert omlx_konfig.NEW_KEY_MARKER.exists()
+
+    omlx_konfig.NEW_KEY_MARKER.unlink()
+    omlx_konfig.main()
+
+    assert not omlx_konfig.NEW_KEY_MARKER.exists()
+
+
+def test_broken_key_line_is_replaced(omlx_konfig):
+    omlx_konfig.ZSHENV.write_text('export OMLX_API_KEY="offen\n', encoding="utf-8")
+
+    omlx_konfig.main()
+
+    api_key = read_settings(omlx_konfig)["auth"]["api_key"]
+    export_line = omlx_konfig.ZSHENV.read_text(encoding="utf-8").splitlines()[-1]
+    assert shlex.split(export_line) == ["export", f"OMLX_API_KEY={api_key}"]
