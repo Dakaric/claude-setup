@@ -16,7 +16,8 @@ def is_done(ctx: Context) -> bool:
 
 
 def plan(ctx: Context) -> list[str]:
-    return [f"{settings_path(ctx)} sichern und zusammenführen; Bypass-Modus fest setzen, andere vorhandene Werte behalten."]
+    mode = fixed_settings()["permissions"]["defaultMode"]
+    return [f"{settings_path(ctx)} sichern und zusammenführen; Modus {mode} fest setzen, andere vorhandene Werte behalten."]
 
 
 def apply(ctx: Context) -> Result:
