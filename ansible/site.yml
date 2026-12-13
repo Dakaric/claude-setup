@@ -91,10 +91,14 @@
       no_log: true
 
     - name: Sampling-Einstellungen der beiden Modelle übernehmen
-      ansible.builtin.copy:
-        content: "{{ lookup('file', quelle + '/.omlx/model_settings.json') | from_json | combine({'models': (lookup('file', quelle + '/.omlx/model_settings.json') | from_json).models | dict2items | selectattr('key', 'in', omlx_modelle) | items2dict}) | to_nice_json }}"
-        dest: "{{ home }}/.omlx/model_settings.json"
+      ansible.builtin.script: >-
+        files/model_settings_merge.py {{ (home + '/.omlx/model_settings.json') | quote }}
+        {{ lookup('file', quelle + '/.omlx/model_settings.json') | b64encode }}
+        {{ omlx_modelle | map('quote') | join(' ') }}
+      args:
+        executable: /usr/bin/python3
       register: modell_settings
+      changed_when: "'geaendert' in modell_settings.stdout"
 
     # Die Markierung überlebt einen abgebrochenen Lauf, der nächste holt den Neustart nach.
     - name: Neustart von oMLX vormerken, wenn sich die Konfiguration geändert hat

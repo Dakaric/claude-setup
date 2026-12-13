@@ -4,6 +4,8 @@
 
 Der SSD-Cache von oMLX ist auf 200 GB begrenzt und wird täglich um 04:00 sowie bei jeder Anmeldung über die Admin-API geleert, sofern dann keine Anfrage läuft, (Log: `~/Library/Logs/omlx-cache-leeren.log`); nur diesen Teil spielt `--tags omlx-cache` ein, und läuft dabei gerade eine Anfrage, bricht der Lauf vor dem Neustart ab und holt ihn beim nächsten Mal nach. Der API-Key geht an den lokalen Port von oMLX, das setzt einen Mac mit nur einem Benutzer voraus.
 
+In `~/.omlx/model_settings.json` setzt das Playbook die Einträge der Modelle aus `omlx_modelle` und die Schlüssel auf oberster Ebene, die auch die Datei des Steuerrechners hat. Alles andere auf dem Ziel-Mac bleibt, und vor jeder Änderung entsteht eine Sicherung daneben. Ein Lauf mit `--check` überspringt diesen Schritt.
+
 ## Voraussetzungen
 
 - Auf dem Ziel-Mac: entfernte Anmeldung an, Homebrew, Xcode (für die oMLX-Kernels), `claude` im Terminal angemeldet.
