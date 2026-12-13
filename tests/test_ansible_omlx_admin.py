@@ -159,7 +159,7 @@ def test_rejected_known_key_blocks_the_restart(omlx_admin, server):
     assert omlx_admin.restarts == []
 
 
-@pytest.mark.parametrize("name", ["omlx_admin.py", "omlx_konfig.py"])
+@pytest.mark.parametrize("name", ["omlx_admin.py", "omlx_konfig.py", "model_settings_merge.py"])
 def test_target_scripts_parse_with_the_python_of_macos(name):
     ast.parse((ANSIBLE / "files" / name).read_text(encoding="utf-8"), feature_version=(3, 9))
 
